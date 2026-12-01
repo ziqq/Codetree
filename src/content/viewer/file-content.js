@@ -3,11 +3,11 @@
  * Copyright (C) 2026 Anton Ustinoff
  * https://github.com/ziqq/Codetree/blob/main/LICENSE
  *
- * Bounded, virtualized file contents shared by in-page tabs and the diff dialog.
+ * Bounded, virtualized file contents for the diff dialog.
  *
  * Changed files use exact source revisions and validated patches. The caller
  * owns the shell and supplies a liveness check to cancel stale highlighting
- * and rendering when a tab, page or dialog is replaced.
+ * and rendering when a page or dialog is replaced.
  */
 
 import {lines, fullDiff} from '../../shared/diff.js';
@@ -59,7 +59,7 @@ export async function renderDiffFile(app, shell, node, diff, current) {
     oldSyntax.lines = [];
     newSyntax.lines = [];
   }
-  renderRows(app, shell, rows, oldSyntax, newSyntax, current, true, {
+  renderRows(app, shell, rows, oldSyntax, newSyntax, current, {
     old: {source: diff.base, path: node.previous_filename || node.path, outline: oldOutline},
     new: {source: diff.head, path: node.path, outline: newOutline},
   });
@@ -72,35 +72,6 @@ export async function renderDiffFile(app, shell, node, diff, current) {
     shell.bottom.append(el('span', {text: 'Syntax limit reached · plain text'}));
   if (before.endsWith('\n') !== after.endsWith('\n') || before.includes('\r\n') !== after.includes('\r\n'))
     shell.bottom.append(el('span', {text: 'Line-ending / final newline changed'}));
-}
-
-/**
- * Renders repository text that the caller has already loaded at its revision.
- *
- * Plain files have only current line numbers and the same 100,000-line,
- * syntax-token and viewport limits as changed files.
- *
- * @param {object} app The content feature context.
- * @param {{body: Element, bottom: Element, owner: object}} shell Owned viewport and footer.
- * @param {string} path The repository path used for highlighting.
- * @param {string} text The complete file text.
- * @param {() => boolean} current Whether this render still owns the shell.
- * @param {object} source The exact revision descriptor used to load this text.
- */
-export async function renderTextFile(app, shell, path, text, current, source) {
-  if (!current()) return;
-  const fileLines = lines(text);
-  if (fileLines.length > 100000)
-    throw new Error(
-      `This file exceeds the 100,000 line text-preview limit. Open it on ${providerName(app.state.context)}.`,
-    );
-  const rows = fileLines.map((text, index) => ({type: 'context', text, oldLine: null, newLine: index + 1}));
-  const [syntax, outline] = await Promise.all([tokenize(text, path, current), extractSymbols(text, path, current)]);
-  if (!current()) return;
-  if (syntax.limited) syntax.lines = [];
-  renderRows(app, shell, rows, {lines: []}, syntax, current, false, {new: {source, path, outline}});
-  shell.bottom.prepend(el('span', {text: `${rows.length} lines · UTF-8`}));
-  if (syntax.limited) shell.bottom.append(el('span', {text: 'Syntax limit reached · plain text'}));
 }
 
 /**
@@ -139,7 +110,7 @@ function splitRows(rows) {
 }
 
 /** Creates one source row or an empty alignment gap, rendering syntax as text nodes only. */
-function codeRow(row, side, oldSyntax, newSyntax, search, selection, diff) {
+function codeRow(row, side, oldSyntax, newSyntax, search, selection) {
   if (!row) return el('div', {class: 'code-row diff-gap', 'aria-hidden': 'true'});
   const text = el('span', {class: 'line-text'});
   const old = side === 'old' || (side === 'unified' && row.type === 'removed');
@@ -185,7 +156,7 @@ function codeRow(row, side, oldSyntax, newSyntax, search, selection, diff) {
   return el('div', {class: `code-row ${row.type}${selection.selected(row, side) ? ' line-selected' : ''}`}, [
     ...numbers.map(([number, revision]) => {
       if (!number) return el('span', {class: 'line-number'});
-      const label = `${diff ? `${revision === 'oldLine' ? 'Old' : 'New'} ` : ''}line ${number}`;
+      const label = `${revision === 'oldLine' ? 'Old' : 'New'} line ${number}`;
       return el('button', {
         type: 'button',
         class: 'line-number',
@@ -203,7 +174,7 @@ function codeRow(row, side, oldSyntax, newSyntax, search, selection, diff) {
 }
 
 /** Installs owned virtualized viewports; switching layout reuses validated rows and syntax without fetching. */
-function renderRows(app, shell, rows, oldSyntax, newSyntax, current, diff, sources) {
+function renderRows(app, shell, rows, oldSyntax, newSyntax, current, sources) {
   let rowHeight = Math.max(22, app.state.preferences.fontSize + 8);
   let split = false;
   let projection;
@@ -220,7 +191,6 @@ function renderRows(app, shell, rows, oldSyntax, newSyntax, current, diff, sourc
   const labels = el('div', {class: 'split-diff-labels'}, [el('span', {text: 'Old'}), el('span', {text: 'New'})]);
   const panes = el('div', {class: 'split-diff-panes'}, [oldPane, newPane]);
   const maxLength = rows.reduce((max, row) => Math.max(max, row.text.length), 0);
-  const lineSide = diff && !rows.some(row => row.newLine) ? 'oldLine' : 'newLine';
 
   /** Reads the visible position in canonical unified coordinates, independent of the current layout. */
   function readPosition() {
@@ -271,7 +241,7 @@ function renderRows(app, shell, rows, oldSyntax, newSyntax, current, diff, sourc
       const fragment = document.createDocumentFragment();
       for (let index = start; index < end; index++) {
         const row = split ? projection.pairs[index][side === 'old' ? 0 : 1] : rows[index];
-        const element = codeRow(row, side, oldSyntax, newSyntax, search, selection, diff);
+        const element = codeRow(row, side, oldSyntax, newSyntax, search, selection);
         element.style.top = `${index * rowHeight}px`;
         fragment.append(element);
       }
@@ -322,19 +292,10 @@ function renderRows(app, shell, rows, oldSyntax, newSyntax, current, diff, sourc
   function jump(row) {
     const from = readPosition();
     restorePosition({top: row * rowHeight, left: from.left});
-    shell.onScroll?.();
     shell.onNavigate?.(from);
   }
 
-  /** Reveals a one-based New source line, or an Old line when the file is deleted. */
-  function goToLine(line) {
-    if (!current()) return;
-    const index = Number.isSafeInteger(line) && line > 0 ? rows.findIndex(row => row[lineSide] === line) : -1;
-    if (index < 0) throw new Error(`Line ${line} does not exist in this file revision.`);
-    jump(index);
-  }
-
-  /** Reveals a search hit even when its row is not rendered, keeping split panes and tab metadata in sync. */
+  /** Reveals a search hit even when its row is not rendered. */
   function reveal(match) {
     restorePosition({top: match.row * rowHeight, left: readPosition().left});
     const viewport = split ? (rows[match.row].type === 'removed' ? oldPane : newPane) : shell.body;
@@ -351,18 +312,15 @@ function renderRows(app, shell, rows, oldSyntax, newSyntax, current, diff, sourc
         for (const pane of split ? [oldPane, newPane] : [shell.body]) pane.scrollLeft = left;
       }
     }
-    shell.onScroll?.();
   }
 
   shell.readPosition = readPosition;
   shell.restorePosition = restorePosition;
-  shell.relayout = relayout;
-  shell.goToLine = goToLine;
   shell.body.replaceChildren(code);
   runWithOwner(shell.owner, () => {
-    const outline = createFileOutline(shell, rows, sources, current, {go: jump}, diff);
+    const outline = createFileOutline(shell, rows, sources, current, {go: jump}, true);
     shell.getSymbols = outline.getSymbols;
-    selection = createFileSelection(app, shell, rows, sources, current, draw, diff);
+    selection = createFileSelection(app, shell, rows, sources, current, draw, true);
     listen(shell.body, 'click', event => {
       if (!current() || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
       const number = event.target.closest?.('.line-number');
@@ -381,7 +339,7 @@ function renderRows(app, shell, rows, oldSyntax, newSyntax, current, diff, sourc
         go: jump,
       },
       current,
-      diff,
+      true,
     );
     // Keep Outline, Find and the final Close control together when the toolbar wraps.
     shell.actions.querySelector('.viewer-tools').prepend(outline.element);
@@ -395,14 +353,12 @@ function renderRows(app, shell, rows, oldSyntax, newSyntax, current, diff, sourc
             const other = viewport === oldPane ? newPane : oldPane;
             if (other.scrollTop !== viewport.scrollTop) other.scrollTop = viewport.scrollTop;
             if (other.scrollLeft !== viewport.scrollLeft) other.scrollLeft = viewport.scrollLeft;
-            shell.onScroll?.();
           }
           if (!frame) frame = requestFrame(draw);
         },
         {passive: true},
       );
     }
-    if (!diff) return;
     changes = createFileChanges(
       shell,
       rows,
@@ -417,7 +373,6 @@ function renderRows(app, shell, rows, oldSyntax, newSyntax, current, diff, sourc
         project: index => (split ? (projection.unifiedToSplit[index] ?? projection.pairs.length) : index),
         reveal: row => {
           restorePosition({top: row * rowHeight, left: readPosition().left});
-          shell.onScroll?.();
         },
       },
       current,
@@ -451,7 +406,6 @@ function renderRows(app, shell, rows, oldSyntax, newSyntax, current, diff, sourc
             control.setAttribute('aria-pressed', String(split === (index === 1)));
           sizeViewports();
           restorePosition(position);
-          shell.onScroll?.();
         },
       ),
     );

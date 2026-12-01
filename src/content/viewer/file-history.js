@@ -3,7 +3,7 @@
  * Copyright (C) 2026 Anton Ustinoff
  * https://github.com/ziqq/Codetree/blob/main/LICENSE
  *
- * Bounded Back/Forward navigation history shared by the inline workspace and View full.
+ * Bounded Back/Forward navigation history for View full.
  *
  * Entries hold only metadata: an owner-defined key (the revision scope the
  * position belongs to), a repository path and a canonical unified-row

@@ -3,8 +3,7 @@
  * Copyright (C) 2026 Anton Ustinoff
  * https://github.com/ziqq/Codetree/blob/main/LICENSE
  *
- * Match case, Whole word and diff revision-scope regressions through the production viewer factories.
- * An inline plain-file shell is rendered by the production text renderer beside the actual View full dialog.
+ * Match case, Whole word and diff revision-scope regressions through the production View full dialog.
  */
 
 import assert from 'node:assert/strict';
@@ -13,33 +12,14 @@ import {mkdtemp, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {build} from 'esbuild';
-import {fileIconsModule} from '../scripts/file-icons.mjs';
-import {root} from '../scripts/build.mjs';
-import {source} from './helpers/content.mjs';
+import {bundle} from './helpers/content.mjs';
 import {dom, frames, install} from './helpers/dom.mjs';
 import {installDiffViewport} from './helpers/diff-viewport.mjs';
 import {installViewerSearchDOM, keyEvent, precedingText} from './helpers/viewer-search.mjs';
 
 const directory = await mkdtemp(join(tmpdir(), 'codetree-viewer-search-options-'));
 const modulePath = join(directory, 'content.mjs');
-const bundled = await build({
-  stdin: {contents: source + "export * from './src/content/viewer/file-content.js';", resolveDir: root},
-  bundle: true,
-  write: false,
-  format: 'esm',
-  target: 'chrome140',
-  plugins: [
-    {
-      name: 'fixture-icons',
-      setup(builder) {
-        builder.onResolve({filter: /^virtual:file-icons$/}, () => ({path: 'icons', namespace: 'fixture'}));
-        builder.onLoad({filter: /.*/, namespace: 'fixture'}, () => ({contents: fileIconsModule(), loader: 'js'}));
-      },
-    },
-  ],
-});
-await writeFile(modulePath, bundled.outputFiles[0].text);
+await writeFile(modulePath, await bundle());
 const content = await import(pathToFileURL(modulePath));
 await rm(directory, {recursive: true, force: true});
 const {createRoot, createState, getOwner, untrackActions, withOwner} = content;
@@ -87,11 +67,8 @@ function oneSided(status, lines) {
   return data;
 }
 
-/**
- * Installs the real View full feature and, optionally, an inline plain-file viewer rendered by the
- * production text renderer. Frames and revision replies are controlled by the fixture.
- */
-function fixture(t, data = revision(), plain) {
+/** Installs View full with controlled viewport frames and revision replies. */
+function fixture(t, data = revision()) {
   const {document, window} = dom();
   installDiffViewport(document);
   installViewerSearchDOM(document);
@@ -148,16 +125,6 @@ function fixture(t, data = revision(), plain) {
       },
     };
     Object.assign(app, untrackActions(content.createViewer(app)));
-    if (plain !== undefined) {
-      const element = tag => document.createElement(tag);
-      const inline = {actions: element('div'), body: element('div'), bottom: element('div'), owner: getOwner()};
-      inline.body.classList.add('viewer-body');
-      const main = element('main');
-      main.append(inline.actions, inline.body, inline.bottom);
-      document.body.append(main);
-      app.inline = inline;
-      app.inlineReady = content.renderTextFile(app, inline, 'plain.txt', plain, () => true, revisionSource(headSHA));
-    }
     return app;
   });
   t.after(app.dispose);
@@ -166,7 +133,6 @@ function fixture(t, data = revision(), plain) {
 
 /** Opens View full before mocking timers, so syntax-tokenizer yielding uses its normal clock. */
 async function open(ui) {
-  await ui.app.inlineReady;
   await ui.app.showDiff(ui.data.node);
   const body = ui.viewer.querySelector('.viewer-body');
   assert.ok(body?.querySelector('.code-spacer'), body?.textContent);
@@ -175,8 +141,8 @@ async function open(ui) {
 }
 
 /** Returns publicly labelled find controls; the baseline must fail on the missing option and scope controls. */
-function controls(ui, scope = ui.viewer) {
-  const bar = scope.querySelector('.viewer-find');
+function controls(ui) {
+  const bar = ui.viewer.querySelector('.viewer-find');
   assert.ok(bar, 'The viewer exposes file search');
   const labelled = label => bar.querySelectorAll('button').find(node => node.getAttribute('aria-label') === label);
   const revisions = bar
@@ -198,7 +164,7 @@ function controls(ui, scope = ui.viewer) {
       assert.ok(button, `Search revision exposes ${label}`);
       return button;
     },
-    toggle: scope.querySelector('[aria-label="Find in file (Ctrl/Cmd+F)"]'),
+    toggle: ui.viewer.querySelector('[aria-label="Find in file (Ctrl/Cmd+F)"]'),
   };
 }
 
@@ -210,31 +176,31 @@ async function key(ui, target, value, modifiers) {
 }
 
 /** Advances debounce and bounded asynchronous scan chunks without real-time sleeps. */
-async function finish(ui, advance = 120, scope = ui.viewer) {
+async function finish(ui, advance = 120) {
   ui.t.mock.timers.tick(advance);
   for (let turn = 0; turn < 200; turn++) {
     await Promise.resolve();
     ui.t.mock.timers.tick(0);
     ui.clock.flush();
-    if (controls(ui, scope).input.getAttribute('aria-busy') === 'false') return;
+    if (controls(ui).input.getAttribute('aria-busy') === 'false') return;
   }
   assert.fail('File search finishes its bounded scan');
 }
 
 /** Enters a query through the actual input handler and waits for its result count. */
-async function search(ui, query, scope = ui.viewer) {
-  const {input} = controls(ui, scope);
+async function search(ui, query) {
+  const {input} = controls(ui);
   input.value = query;
   await input.fire('input');
-  await finish(ui, 120, scope);
+  await finish(ui);
 }
 
 /** Clicks a control as a pointer would (moving focus to it) and lets the scan publish. */
-async function press(ui, button, scope = ui.viewer) {
+async function press(ui, button) {
   assert.ok(button, 'The search control exists');
   button.focus();
   await button.fire('click');
-  await finish(ui, 0, scope);
+  await finish(ui, 0);
 }
 
 /** Clicks a public diff-layout control and flushes its viewport frame. */
@@ -619,34 +585,24 @@ test('Line mode hides search options and revision scope and keeps its own line r
   assert.equal(count.textContent, '1 / 2');
 });
 
-test('Inline plain-file search has no revision scope and keeps options independent from View full', async t => {
-  const ui = fixture(t, revision(), 'Beacon\nbeacon\nbeacon_x\n');
+test('Reopening View full starts with new search controls and default options', async t => {
+  const ui = fixture(t);
   const body = await open(ui);
-  const inline = controls(ui, ui.app.inline.actions);
-  assert.equal(inline.revisions, undefined, 'Plain repository files show no scope control');
-  assert.ok(inline.matchCase && inline.wholeWord);
-  await inline.toggle.fire('click');
-  await search(ui, 'beacon', ui.app.inline.actions);
-  assert.equal(inline.count.textContent, '1 / 3');
-  await press(ui, inline.matchCase, ui.app.inline.actions);
-  assert.equal(inline.count.textContent, '1 / 2');
-  assert.equal(ui.document.activeElement, inline.input);
-
   await key(ui, body, 'f', {metaKey: true});
   const full = controls(ui);
-  assert.equal(full.matchCase.getAttribute('aria-pressed'), 'false', 'View full starts with its own options');
-  await search(ui, 'BEACON');
-  assert.equal(full.count.textContent, '1 / 3');
+  await search(ui, 'beacon');
+  await press(ui, full.matchCase);
   await press(ui, full.wholeWord);
   await press(ui, full.scopeButton('Old'));
   assert.equal(full.count.textContent, '1 / 2');
-  assert.equal(inline.wholeWord.getAttribute('aria-pressed'), 'false');
-  assert.equal(inline.matchCase.getAttribute('aria-pressed'), 'true');
-  assert.equal(inline.count.textContent, '1 / 2', 'The modal does not rescan inline results');
   ui.app.closeViewer();
-  await Promise.resolve();
-  await press(ui, inline.wholeWord, ui.app.inline.actions);
-  assert.equal(inline.count.textContent, '1 / 1');
   assert.equal(full.wholeWord.listeners.get('click').length, 0, 'Closed View full disposes its option listeners');
-  assert.equal(ui.requests.length, 2);
+  t.mock.timers.reset();
+  await open(ui);
+  const reopened = controls(ui);
+  assert.notEqual(reopened.input, full.input);
+  assert.equal(reopened.input.value, '');
+  assert.equal(reopened.matchCase.getAttribute('aria-pressed'), 'false');
+  assert.equal(reopened.wholeWord.getAttribute('aria-pressed'), 'false');
+  assert.equal(reopened.scopeButton('Both').getAttribute('aria-pressed'), 'true');
 });
