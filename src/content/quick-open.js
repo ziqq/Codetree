@@ -21,7 +21,7 @@ const maxResults = 50;
 /**
  * Adds the page-owned file palette and its shortcut without sharing sidebar filters.
  *
- * @param {object} app Content feature context, including file-tab and native navigation actions.
+ * @param {object} app Content feature context, including native navigation and View full actions.
  * @returns {{openQuickOpen: Function, closeQuickOpen: Function, rememberQuickOpenFile: Function}} Palette actions.
  */
 export function createQuickOpen(app) {
@@ -78,12 +78,12 @@ export function createQuickOpen(app) {
   let symbolModel;
   let symbolModal = false;
 
-  /** Reports the captured source honestly; an open dialog never falls back to an inline file. */
+  /** Reports the state of the source captured from View full. */
   function symbolIssue() {
     if (!symbolModel)
       return symbolModal
         ? 'Symbols are unavailable for the current View full content.'
-        : 'Open a file to search its symbols.';
+        : 'Open View full to search file symbols.';
     if (!symbolModel.current()) return 'This file or revision changed. Reopen Quick Open to search its symbols.';
     if (!symbolModel.supported) return 'Symbol search is not supported for this file type.';
     return '';
@@ -297,7 +297,7 @@ export function createQuickOpen(app) {
     if (!live || !state.context) return;
     invalidate();
     symbolModal = Boolean(app.view.viewer.open);
-    symbolModel = (symbolModal ? app.getViewerSymbols?.() : app.getFileTabSymbols?.()) || null;
+    symbolModel = (symbolModal && app.getViewerSymbols?.()) || null;
     if (!dialog.open) {
       previousFocus = app.view.shadow.activeElement || document.activeElement;
       dialog.showModal();
@@ -308,7 +308,7 @@ export function createQuickOpen(app) {
     schedule(true);
   }
 
-  /** Closes only this palette; Escape restores its prior focus while successful opens focus the file tab. */
+  /** Closes only this palette, restoring its prior focus when requested. */
   function closeQuickOpen(restoreFocus = true) {
     if (!live) return;
     invalidate();
@@ -316,10 +316,7 @@ export function createQuickOpen(app) {
     symbolModal = false;
     if (dialog.open) dialog.close();
     input.setAttribute('aria-expanded', 'false');
-    if (restoreFocus && previousFocus?.isConnected) {
-      if (previousFocus.id === 'codetree-file-workspace') app.focusFileTab?.();
-      else previousFocus.focus?.({preventScroll: true});
-    }
+    if (restoreFocus && previousFocus?.isConnected) previousFocus.focus?.({preventScroll: true});
   }
 
   /** Adds a successful current-scope file open to the bounded, memory-only recent list. */
@@ -387,6 +384,7 @@ export function createQuickOpen(app) {
       return;
     }
     if (!node || !loadedFiles().has(node.path)) return;
+    const line = parsed.line;
     const request = {
       generation,
       epoch: state.epoch,
@@ -408,28 +406,23 @@ export function createQuickOpen(app) {
     input.setAttribute('aria-busy', 'true');
     render();
     try {
+      if (line) {
+        const url = sourceLink(node, line);
+        if (!url) throw new Error('A link to this exact source revision is unavailable.');
+        if (newTab) window.open(url, '_blank', 'noopener');
+        else location.assign(url);
+      } else await app.openFile(node, newTab);
+      if (!current()) return;
       if (newTab) {
-        if (parsed.line) {
-          const url = sourceLink(node, parsed.line);
-          if (!url) throw new Error('A link to this exact source revision is unavailable. Open the file here instead.');
-          window.open(url, '_blank', 'noopener');
-        } else await app.openFile(node, true);
-        if (current()) {
-          pending = undefined;
-          input.setAttribute('aria-busy', 'false');
-          render();
-        }
+        pending = undefined;
+        input.setAttribute('aria-busy', 'false');
+        render();
         return;
       }
-      if (state.context?.kind === 'pull' && parsed.line) {
-        const url = sourceLink(node, parsed.line);
-        if (!url) throw new Error('A link to this exact source revision is unavailable.');
-        location.assign(url);
-      } else await app.openFileTab({path: node.path, ...(parsed.line ? {line: parsed.line} : {})});
-      if (!current()) return;
+      rememberQuickOpenFile(node.path);
       closeQuickOpen(false);
-      if (app.view.viewer.open) app.closeViewer();
-      app.focusFileTab?.();
+      const opensComparison = !line && request.context.kind === 'compare' && request.mode === 'changes';
+      if (app.view.viewer.open && !opensComparison) app.closeViewer();
     } catch (error) {
       if (!current()) return;
       pending = undefined;

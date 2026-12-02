@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.7.0
+
+- **ADDED**: compare repository branches and tags with Base/Head selection, a changed-file tree and separate full-file diffs on GitHub and GitLab
+- **CHANGED**: open files in GitHub and GitLab's native pages and remove the inline file workspace
+
 ## 0.6.0
 
 - **ADDED**: Back/Forward navigation history in file tabs and View full, restoring the file, source revision and exact position in either diff layout

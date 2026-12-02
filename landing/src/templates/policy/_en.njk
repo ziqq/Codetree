@@ -5,9 +5,9 @@
 
   English body of the privacy policy: the HTML mirror of PRIVACY.md. Keep it in sync with that file.
 #}
-<p>Last updated: 22 October 2026.</p>
+<p>Last updated: 2 December 2026.</p>
 <p>
-  Codetree has no backend, analytics, advertising, paid account or telemetry. Repository requests go directly to
+  The Codetree extension has no backend, analytics, advertising, paid account or telemetry. Repository requests go directly to
   the provider selected by the user. Optional browser Sync uses the browser vendor’s account storage; Codetree
   operates no synchronization server.
 </p>
@@ -18,16 +18,8 @@
   account IDs, bookmarks, local Viewed marks and bounded cached repository trees. These belong to the browser
   profile and are not encrypted by the extension; protect the profile and device accordingly. Credentials,
   accounts, selected account IDs, Viewed marks and caches are never included in browser Sync. OAuth refresh tokens
-  remain with their account credentials. Trusted session storage contains window pin states, temporary GitHub
-  device authorization data and file-tab workspace metadata; it clears on extension/browser restart.
-</p>
-<p>
-  File workspaces store repository file paths, the active path, an opaque native-route identity and
-  branch/revision scroll positions. Keys isolate the browser tab, selected account, provider/host, repository and
-  Code or PR/MR/commit scope. Paths and route identities may reveal private repository metadata. The broker
-  validates metadata, derives account identities itself and rejects stale saves after account changes. Limits are
-  32 open files, 256 positions, 50 workspaces and 64 KiB per entry. Raw file text and comments are never persisted
-  with this metadata; it is excluded from browser Sync.
+  remain with their account credentials. Trusted session storage contains window pin states and temporary GitHub
+  device authorization data. It clears when the extension or browser restarts.
 </p>
 <p>
   Local storage access is set to <code>TRUSTED_CONTEXTS</code>; session storage is trusted-only by default.
@@ -139,8 +131,13 @@
 </p>
 
 <h2>This website</h2>
+<p>
+  This website uses Yandex Metrika to measure page views and clicks on the Chrome Web Store link. Yandex Metrika
+  may use cookies and receive page URLs, referrers and browser information. Visit recording, click maps and
+  ecommerce tracking are disabled. See the <a href="https://yandex.com/legal/confidential/">Yandex privacy policy</a>.
+</p>
 <p class="site-preference">
-  This website has no analytics, cookies or third-party resources. Your manual language choice is saved in this
+  Your manual language choice is saved in this
   browser as the <code>codetree.landing.language</code> preference. Without a saved choice, the site uses your
   browser language. The website cannot access the extension, your repositories or your tokens.
 </p>

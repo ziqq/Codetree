@@ -11,7 +11,7 @@
  */
 
 import {icon} from '../../shared/icons.js';
-import {blobURL, pullURL, repoURL} from '../../shared/routes.js';
+import {blobURL, compareURL, pullURL, repoURL} from '../../shared/routes.js';
 import {fileKind, flatten} from '../../shared/tree.js';
 import {button, el, highlight} from '../dom.js';
 import {fileIconElement, matchIcon} from './file-icons.js';
@@ -253,14 +253,17 @@ export function createTree(app) {
    * Returns the native diff URL of a changed file.
    *
    * GitHub anchors are `diff-<SHA-256 of the path>` and GitLab anchors the
-   * SHA-1 of the path; commits link to the commit page.
+   * SHA-1 of the path. Commit links use the same anchors on the commit page.
    */
   async function diffURL(node) {
     const context = state.context;
     const gitlab = context.provider === 'gitlab';
-    if (context.kind === 'commit') return `${repoURL(context)}${gitlab ? '/-' : ''}/commit/${context.sha}`;
+    if (context.kind === 'compare')
+      return compareURL(context, state.diff.comparison.baseSHA, state.diff.comparison.headSHA);
     const hash = await crypto.subtle.digest(gitlab ? 'SHA-1' : 'SHA-256', new TextEncoder().encode(node.path));
     const digest = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+    if (context.kind === 'commit')
+      return `${repoURL(context)}${gitlab ? '/-' : ''}/commit/${context.sha}#${gitlab ? '' : 'diff-'}${digest}`;
     if (gitlab) return `${pullURL(context, context.number)}/diffs?file_path=${encodeURIComponent(node.path)}#${digest}`;
     const view = location.pathname.match(/\/pull\/\d+\/(files|changes)(?:\/|$)/)?.[1] || 'changes';
     return `${pullURL(context, context.number)}/${view}#diff-${digest}`;
@@ -275,8 +278,9 @@ export function createTree(app) {
    * @param {boolean} [newTab=false] Open a separate tab without an opener.
    */
   async function openFile(node, newTab = false) {
-    if (!newTab && state.context?.kind !== 'pull' && node.type !== 'commit' && app.openFileTab) {
-      await app.openFileTab(node);
+    if (!newTab && state.context?.kind === 'compare' && state.mode === 'changes') {
+      state.selected = node.path;
+      await app.showDiff(node);
       return;
     }
     const changes = state.mode === 'changes';

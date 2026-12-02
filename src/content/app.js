@@ -15,6 +15,7 @@ import {shortcutMatches} from '../shared/preferences.js';
 import {createHeaderButtons} from './native/header-buttons.js';
 import {createNavigation} from './navigation.js';
 import {createBookmarks} from './sidebar/bookmarks.js';
+import {createCompare} from './sidebar/compare.js';
 import {createBranches} from './sidebar/branches.js';
 import {createFiles} from './sidebar/files.js';
 import {createLayout} from './sidebar/layout.js';
@@ -24,7 +25,6 @@ import {createTree} from './sidebar/tree.js';
 import {createView} from './sidebar/view.js';
 import {createState} from './state.js';
 import {createViewer} from './viewer/viewer.js';
-import {createFileTabs} from './viewer/file-tabs.js';
 import {createQuickOpen} from './quick-open.js';
 import {
   batch,
@@ -105,13 +105,13 @@ export function mount() {
           createFiles,
           createTree,
           createBranches,
+          createCompare,
           createPulls,
           createBookmarks,
           createRender,
           createNavigation,
           createViewer,
           createHeaderButtons,
-          createFileTabs,
           createQuickOpen,
         ]) {
           Object.assign(app, untrackActions(factory(app)));
@@ -164,23 +164,12 @@ export function mount() {
           });
         if (document.body) {
           themeObserver.observe(document.body, {attributes: true, attributeFilter: ['class']});
-          const headersObserver = new MutationObserver(() => {
-            app.scheduleHeaderButtons();
-            app.mountFileTabs();
-          });
+          const headersObserver = new MutationObserver(() => app.scheduleHeaderButtons());
           headersObserver.observe(document.body, {childList: true, subtree: true});
           onCleanup(() => headersObserver.disconnect());
         }
         listen(matchMedia('(prefers-color-scheme: dark)'), 'change', app.updateTheme);
-        listen(
-          window,
-          'resize',
-          () => {
-            app.requestTreeRender();
-            app.updateFileTabTheme();
-          },
-          {passive: true},
-        );
+        listen(window, 'resize', () => app.requestTreeRender(), {passive: true});
         // GitHub and GitLab navigate without full reloads; every route change reloads the sidebar.
         listen(
           window,

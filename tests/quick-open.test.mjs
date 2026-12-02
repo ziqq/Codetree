@@ -64,9 +64,11 @@ function fixture(t, paths = ['src/main.js', 'src/other.js'], provider = 'github'
     return node;
   };
   const clock = frames();
+  const assigned = [];
   install(t, {
     document,
     window,
+    location: {assign: url => assigned.push(url)},
     requestAnimationFrame: clock.requestAnimationFrame,
     cancelAnimationFrame: clock.cancelAnimationFrame,
   });
@@ -76,7 +78,6 @@ function fixture(t, paths = ['src/main.js', 'src/other.js'], provider = 'github'
   const viewer = document.createElement('dialog');
   shadow.append(viewer);
   const native = [],
-    inline = [],
     opened = [],
     rpcCalls = [];
   let reply;
@@ -97,17 +98,9 @@ function fixture(t, paths = ['src/main.js', 'src/other.js'], provider = 'github'
       dispose,
       view: {shadow, viewer},
       run: callback => withOwner(callback),
-      focusCount: 0,
-      focusFileTab() {
-        this.focusCount++;
-        document.body.focus();
-      },
-      async openFileTab(value) {
-        inline.push(value);
-        return reply?.(value);
-      },
       async openFile(node, newTab) {
         native.push({path: node.path, newTab});
+        return reply?.(node, newTab);
       },
       async rpc(type, message) {
         rpcCalls.push({type, message});
@@ -131,7 +124,7 @@ function fixture(t, paths = ['src/main.js', 'src/other.js'], provider = 'github'
     viewer,
     clock,
     native,
-    inline,
+    assigned,
     opened,
     rpcCalls,
     t,
@@ -371,9 +364,8 @@ test('Quick Open immediate Enter awaits its current query and cancels a yielding
   await query(ui, 'final-target:223', false);
   await key(ui, view.input, 'Enter');
   await drain(ui, 0);
-  assert.deepEqual(ui.inline, [{path: 'src/final-target.js', line: 223}]);
+  assert.deepEqual(ui.assigned, [`https://github.example.com/team/repo/blob/${mainSHA}/src/final-target.js#L223`]);
   assert.equal(view.dialog.open, false);
-  assert.equal(ui.app.focusCount, 1);
 });
 
 test('Quick Open Close Enter stays native and Escape restores focus without opening a result', async t => {
@@ -386,7 +378,7 @@ test('Quick Open Close Enter stays native and Escape restores focus without open
   await view.close.fire('click');
   await drain(ui, 0);
   assert.equal(view.dialog.open, false);
-  assert.deepEqual(ui.inline, []);
+  assert.deepEqual(ui.native, []);
   await open(ui);
   await key(ui, view.input, 'Escape');
   assert.equal(view.dialog.open, false);
@@ -404,7 +396,7 @@ test('Quick Open Enter, navigation keys and combobox selection choose the visibl
   assert.equal(view.results.querySelectorAll('.quick-open-result')[1].getAttribute('aria-selected'), 'true');
   await key(ui, view.input, 'Enter');
   await drain(ui, 0);
-  assert.deepEqual(ui.inline, [{path: 'src/b.js'}]);
+  assert.deepEqual(ui.native, [{path: 'src/b.js', newTab: false}]);
 });
 
 for (const provider of ['github', 'gitlab']) {
@@ -441,7 +433,7 @@ for (const provider of ['github', 'gitlab']) {
     const basePath = provider === 'github' ? 'target/repo' : 'target/nested/repo/-';
     assert.equal(ui.opened[1][0], `https://${provider}.example.com/${basePath}/blob/${baseSHA}/src/older.js#L12`);
     assert.equal(view.dialog.open, true);
-    assert.deepEqual(ui.inline, []);
+    assert.deepEqual(ui.native, []);
   });
 }
 
@@ -492,26 +484,28 @@ test('Quick Open pending refresh and reopen cannot let old navigation close a ne
   await drain(ui, 0);
   assert.equal(view.dialog.open, true);
   assert.deepEqual(paths(ui), ['src/other.js']);
-  assert.equal(ui.app.focusCount, 0);
 });
 
 test('Quick Open navigation failure remains visible during list refresh and can be retried', async t => {
   const ui = fixture(t);
   const view = await open(ui);
   ui.setReply(async () => {
-    throw new Error('Metadata save failed');
+    throw new Error('Native navigation failed');
   });
   await query(ui, 'main');
   await click(ui);
-  assert.equal(view.status.textContent, 'Metadata save failed');
+  assert.equal(view.status.textContent, 'Native navigation failed');
   ui.state.entries = [...ui.state.entries];
   await drain(ui, 0);
-  assert.equal(view.status.textContent, 'Metadata save failed');
+  assert.equal(view.status.textContent, 'Native navigation failed');
   assert.equal(view.input.getAttribute('aria-busy'), 'false');
   ui.setReply(undefined);
   await click(ui);
   assert.equal(view.dialog.open, false);
-  assert.equal(ui.inline.length, 2);
+  assert.deepEqual(ui.native, [
+    {path: 'src/main.js', newTab: false},
+    {path: 'src/main.js', newTab: false},
+  ]);
 });
 
 test('Quick Open continued typing cancels an Enter intent waiting for a yielding scan', async t => {
@@ -522,11 +516,11 @@ test('Quick Open continued typing cancels an Enter intent waiting for a yielding
   assert.equal(view.input.getAttribute('aria-busy'), 'true');
   await query(ui, 'beta', false);
   await drain(ui);
-  assert.deepEqual(ui.inline, [], 'Typing a replacement query cannot fulfill the old Enter intent.');
+  assert.deepEqual(ui.native, [], 'Typing a replacement query cannot fulfill the old Enter intent.');
   assert.deepEqual(paths(ui), ['beta.js']);
   await key(ui, view.input, 'Enter');
   await drain(ui, 0);
-  assert.deepEqual(ui.inline, [{path: 'beta.js'}]);
+  assert.deepEqual(ui.native, [{path: 'beta.js', newTab: false}]);
 });
 
 test('Quick Open composing input cannot publish or activate results until compositionend', async t => {
@@ -540,7 +534,7 @@ test('Quick Open composing input cannot publish or activate results until compos
   assert.equal(view.status.textContent, 'Composing query…');
   const composing = await key(ui, view.input, 'Enter', {isComposing: true});
   assert.equal(composing.defaultPrevented, false);
-  assert.deepEqual(ui.inline, []);
+  assert.deepEqual(ui.native, []);
   await view.input.fire('compositionend');
   await drain(ui);
   assert.deepEqual(paths(ui), ['src/other.js']);
@@ -554,7 +548,8 @@ test('Quick Open validates line requests without navigation and preserves colon-
     assert.equal(view.status.classList.contains('error'), true);
     await key(ui, view.input, 'Enter');
     await drain(ui, 0);
-    assert.deepEqual(ui.inline, []);
+    assert.deepEqual(ui.native, []);
+    assert.deepEqual(ui.assigned, []);
     assert.equal(view.dialog.open, true);
   }
   await query(ui, 'src/api:client.js');
@@ -564,7 +559,7 @@ test('Quick Open validates line requests without navigation and preserves colon-
   await query(ui, 'src/api:client.js:17');
   await key(ui, view.input, 'Enter');
   await drain(ui, 0);
-  assert.deepEqual(ui.inline, [{path: 'src/api:client.js', line: 17}]);
+  assert.deepEqual(ui.assigned, [`https://github.example.com/team/repo/blob/${mainSHA}/src/api%3Aclient.js#L17`]);
 });
 
 test('Quick Open takes shortcut and Escape priority over the actual View full viewer', async t => {
@@ -592,9 +587,33 @@ test('Quick Open takes shortcut and Escape priority over the actual View full vi
   await key(ui, body, 'p', {ctrlKey: true});
   await key(ui, view.input, 'Enter');
   await drain(ui, 0);
-  assert.deepEqual(ui.inline, [{path: 'src/main.js'}]);
+  assert.deepEqual(ui.native, [{path: 'src/main.js', newTab: false}]);
   assert.equal(view.dialog.open, false);
   assert.equal(ui.viewer.open, false);
+});
+
+test('Quick Open keeps the View full dialog opened by a comparison file selection', async t => {
+  const ui = fixture(t);
+  ui.state.context = {...ui.state.context, kind: 'compare'};
+  ui.state.mode = 'changes';
+  const node = {path: 'src/main.js', type: 'blob', status: 'modified', adds: 0, dels: 0, patch: ''};
+  ui.state.diff = {
+    base: {owner: 'team', repo: 'repo', sha: baseSHA},
+    head: {owner: 'team', repo: 'repo', sha: headSHA},
+    files: [{...node, filename: node.path, additions: 0, deletions: 0}],
+    comparison: {baseSHA, headSHA},
+  };
+  ui.setReply(() => ui.app.showDiff(node));
+  const view = await open(ui);
+  await query(ui, 'main');
+  await click(ui);
+  assert.equal(view.dialog.open, false);
+  assert.equal(ui.viewer.open, true);
+  assert.equal(ui.viewer.querySelector('.viewer-heading').querySelector('strong').textContent, node.path);
+  assert.deepEqual(ui.native, [{path: node.path, newTab: false}]);
+  await open(ui);
+  await query(ui, '');
+  assert.deepEqual(paths(ui), [node.path]);
 });
 
 test('Quick Open disposal cancels yielding scans and releases detached input/list/shortcut handlers', async t => {
@@ -615,7 +634,7 @@ test('Quick Open disposal cancels yielding scans and releases detached input/lis
   assert.equal(view.input.listeners.get('input').length, 0);
   assert.equal(view.results.listeners.get('click').length, 0);
   assert.equal((await key(ui, ui.document.body, 'p', {ctrlKey: true})).defaultPrevented, false);
-  assert.deepEqual(ui.inline, []);
+  assert.deepEqual(ui.native, []);
 });
 
 test('Quick Open recents and query do not survive replacement of their owned factory', async t => {
@@ -669,7 +688,8 @@ function symbols(ui, options = {}) {
     },
     ...options,
   };
-  ui.app.getFileTabSymbols = () => model;
+  ui.app.getViewerSymbols = () => model;
+  ui.viewer.open = true;
   return {
     model,
     selected,
@@ -717,10 +737,8 @@ test('Quick Open @ lists bounded current-file symbols with source context and le
   assert.equal(source.selected[0], source.model.symbols[0], 'The bridge receives its original member symbol.');
   assert.equal(view.dialog.open, false);
   assert.equal(ui.document.activeElement, source.body);
-  assert.deepEqual(ui.inline, []);
   assert.deepEqual(ui.native, []);
   assert.deepEqual(ui.rpcCalls, []);
-  assert.equal(ui.app.focusCount, 0);
   await open(ui);
   await query(ui, '');
   assert.deepEqual(paths(ui), ['src/main.js'], 'Symbol activation never records the current file as a recent open.');
@@ -735,24 +753,16 @@ test('Quick Open @ fuzzy matches names and containers while immediate Enter uses
   await drain(ui, 0);
   assert.deepEqual(source.selected, [source.model.symbols[0]]);
   assert.equal(view.dialog.open, false);
-  assert.deepEqual(ui.inline, []);
+  assert.deepEqual(ui.native, []);
 });
 
-test('Quick Open @ gives loading and comments View full priority without falling back to inline symbols', async t => {
+test('Quick Open @ reports unavailable symbols for loading and comments View full', async t => {
   const ui = fixture(t);
-  const inline = symbols(ui);
-  let inlineReads = 0;
-  ui.app.getFileTabSymbols = () => {
-    inlineReads++;
-    return inline.model;
-  };
-  ui.app.getViewerSymbols = () => null;
   ui.viewer.open = true;
   const view = await open(ui);
   await query(ui, '@');
   assert.deepEqual(paths(ui), []);
   assert.match(view.status.textContent, /unavailable.*View full/);
-  assert.equal(inlineReads, 0);
   await key(ui, view.input, 'Escape');
   assert.equal(ui.viewer.open, true);
   ui.app.showComments({path: 'src/comments.js', type: 'blob', comments: []});
@@ -760,16 +770,14 @@ test('Quick Open @ gives loading and comments View full priority without falling
   await query(ui, '@render');
   assert.deepEqual(paths(ui), []);
   assert.match(view.status.textContent, /unavailable.*View full/);
-  assert.equal(inlineReads, 0);
-  assert.deepEqual(inline.selected, []);
-  assert.deepEqual(ui.inline, []);
+  assert.deepEqual(ui.native, []);
 });
 
 test('Quick Open @ distinguishes no current file, unsupported source and a supported empty symbol list', async t => {
   const ui = fixture(t);
   let view = await open(ui);
   await query(ui, '@');
-  assert.match(view.status.textContent, /Open a file/);
+  assert.match(view.status.textContent, /Open View full/);
   await key(ui, view.input, 'Escape');
   const source = symbols(ui, {supported: false, symbols: []});
   view = await open(ui);
@@ -784,7 +792,7 @@ test('Quick Open @ distinguishes no current file, unsupported source and a suppo
   assert.equal(view.results.querySelector('.quick-open-empty').textContent, 'No symbols found in this file.');
   await key(ui, view.input, 'Enter');
   assert.equal(view.dialog.open, true);
-  assert.deepEqual(ui.inline, []);
+  assert.deepEqual(ui.native, []);
 });
 
 for (const provider of ['github', 'gitlab']) {
@@ -800,8 +808,6 @@ for (const provider of ['github', 'gitlab']) {
           ? {owner: 'target', repo: 'repo', sha: baseSHA}
           : {project: 'target/nested/repo', sha: baseSHA},
     });
-    ui.app.getViewerSymbols = () => source.model;
-    ui.viewer.open = true;
     const view = await open(ui);
     await query(ui, '@render');
     await click(ui, 0, {metaKey: true});
@@ -832,7 +838,7 @@ for (const provider of ['github', 'gitlab']) {
     assert.deepEqual(source.selected, [source.model.symbols[0]]);
     assert.equal(view.dialog.open, false);
     assert.equal(ui.viewer.open, true, 'Symbol navigation closes only Quick Open.');
-    assert.deepEqual(ui.inline, []);
+    assert.deepEqual(ui.native, []);
     assert.deepEqual(ui.rpcCalls, []);
   });
 }
@@ -849,7 +855,7 @@ test('Quick Open @ reports an unresolved exact link while still allowing local s
   await key(ui, view.input, 'Enter');
   await drain(ui, 0);
   assert.deepEqual(source.selected, [source.model.symbols[0]]);
-  assert.deepEqual(ui.inline, []);
+  assert.deepEqual(ui.native, []);
 });
 
 test('Quick Open @ rejects stale source models before activation and when a yielding scan finishes', async t => {
@@ -889,7 +895,7 @@ test('Quick Open @ keeps the palette available when a current bridge cannot navi
   await drain(ui, 0);
   assert.equal(view.dialog.open, true);
   assert.match(view.status.textContent, /symbol is no longer available/);
-  assert.deepEqual(ui.inline, []);
+  assert.deepEqual(ui.native, []);
 });
 
 test('Quick Open @ captures the selected source on opening and refreshes it only when reopened', async t => {
@@ -914,7 +920,7 @@ test('Quick Open @ captures the selected source on opening and refreshes it only
   await key(ui, view.input, 'Enter');
   await drain(ui, 0);
   assert.deepEqual(next.selected, [next.model.symbols[0]]);
-  assert.deepEqual(ui.inline, []);
+  assert.deepEqual(ui.native, []);
 });
 
 test('Quick Open @ waits for composition and cancels a disposed yielding symbol scan', async t => {
@@ -1004,6 +1010,6 @@ for (const display of ['Unified', 'Side-by-side']) {
     for (const pane of panes) assert.equal(pane.scrollTop, (display === 'Unified' ? 251 : 250) * 22);
     assert.equal(ui.document.activeElement, body);
     assert.equal(ui.rpcCalls.length, 2);
-    assert.deepEqual(ui.inline, []);
+    assert.deepEqual(ui.native, []);
   });
 }

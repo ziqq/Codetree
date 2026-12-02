@@ -25,13 +25,14 @@ Recheck these facts at intake. Confirm in [GitHub account Settings → Pages](ht
 
 ## Source layout
 
-The landing page follows mailchecker’s EN/RU page structure and visual layout. Vite builds Nunjucks HTML entries, rendered once per locale from typed TypeScript dictionaries. TypeScript covers the Vite configuration, dictionaries, template context and browser language selector; `landing:typecheck` checks these without emitting files. It has no analytics, cookie banner, PWA manifest, minification of HTML or precompressed files; GitHub Pages compresses responses itself.
+The landing page follows mailchecker’s EN/RU page structure and visual layout. Vite builds Nunjucks HTML entries, rendered once per locale from typed TypeScript dictionaries. TypeScript covers the Vite configuration, dictionaries, template context and browser scripts. `landing:typecheck` checks these without emitting files. GitHub Pages compresses responses itself.
 
 ```text
 landing/
   vite.config.ts                 Vite config and the Nunjucks rendering plugin
   index.html, privacy.html        Nunjucks entries (one per page)
   src/main.ts                     Language selection, bundled by Vite
+  src/metrika.ts                  Public site page views and Chrome Web Store clicks
   src/data.ts                     Locales, routes, SEO links and template context
   src/i18n/{en,ru}.ts, types.ts    Dictionaries and their required type
   src/styles/style.scss           Light/dark styles, system fonts
@@ -61,9 +62,9 @@ Rules for the pages:
 - Screenshots are the store captures of Codetree 0.3.1 on public pages without an account; the caption says so, as README does. `picture` with `prefers-color-scheme` selects the light or dark capture. The extension UI is English, so Russian pages reuse the same images.
 - Describe released behavior only: the site deploys from `main`, which may contain unreleased features, while the installation button points to the Chrome Web Store.
 - Built pages use root-absolute paths (`base: '/'`), so the site must be served at the root of `codetree.ustinoff.dev`. Canonical and `hreflang` links come from `src/data.ts`.
-- No analytics, cookies, remote fonts, CDNs or third-party scripts. System font stack. `src/main.ts` does not render text.
+- Yandex Metrika loads on the production HTTPS origin. It counts page views and sends `chrome_web_store_click` for the store link. Configure the matching JavaScript-event goal in the counter dashboard to see conversions. Visit recording, click maps, ecommerce and automatic link tracking are disabled. Both policy pages disclose the site analytics.
 - Language: an explicit `?lang=en|ru` wins, then the manual choice saved as `codetree.landing.language` in this site's `localStorage` (wrapped in `try`/`catch`), then Russian for direct `/ru/` URLs, then the first supported browser language. Every internal link carries `?lang=`, so the choice works without storage. The policy pages disclose this preference. `src/main.ts` is a Vite module in `<head>` and binds the selector when the document is ready.
-- `policy/_en.njk` mirrors `PRIVACY.md` with its last-change date (22 October 2026); `policy/_ru.njk` translates it and names the English version as authoritative. A change to `PRIVACY.md` updates both and the date in the same pull request; nothing enforces this automatically.
+- `policy/_en.njk` mirrors the extension policy in `PRIVACY.md` and adds a section about the website. `policy/_ru.njk` translates it and names the English version as authoritative. Update both policy bodies and their dates when the policy changes.
 - A new locale needs `src/i18n/<locale>.ts`, an entry in `translations` (`src/data.ts`), `policy/_<locale>.njk` , the locale build list in `scripts/landing.mjs` and the `supportedLanguage` check in `src/main.ts`.
 - Every page has the language selector and links to the policy, GitHub repository and issues. The homepage install button links to the [public Chrome Web Store listing](https://chromewebstore.google.com/detail/codetree/omfcokfhgbjklkbkbhfadefpolbndjba).
 
