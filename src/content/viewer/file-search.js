@@ -45,8 +45,8 @@ function searchPattern(query, {matchCase, wholeWord}) {
 }
 
 /**
- * Adds a find bar to one loaded file. The modal takes shortcut priority over
- * the inline workspace; native editors keep their own Ctrl/Cmd+F behavior.
+ * Adds a find bar to one loaded file in View full. Native editors keep their
+ * own Ctrl/Cmd+F behavior.
  * Context rows are searched once and share their ranges in both split panes.
  * Diffs can restrict matches to rows of the New or Old revision; alignment gaps are never rows.
  *

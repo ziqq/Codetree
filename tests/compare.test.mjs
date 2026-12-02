@@ -20,7 +20,7 @@ import {installViewerSearchDOM} from './helpers/viewer-search.mjs';
 
 const directory = await mkdtemp(join(tmpdir(), 'codetree-compare-'));
 const modulePath = join(directory, 'content.mjs');
-await writeFile(modulePath, await bundle({compare: true, fileTabs: true}));
+await writeFile(modulePath, await bundle({compare: true}));
 const content = await import(pathToFileURL(modulePath));
 await rm(directory, {recursive: true, force: true});
 const baseSHA = 'a'.repeat(40);
@@ -251,7 +251,7 @@ function picker(t, provider = 'github') {
       void app.view.viewer.fire('close');
     };
     document.body.append(app.view.host);
-    Object.assign(app, content.createViewer(app), content.createTree(app), content.createFileTabs(app));
+    Object.assign(app, content.createViewer(app), content.createTree(app));
     if (content.createCompare) Object.assign(app, content.createCompare(app));
     app.rpc = async () => [
       {name: 'main', ref: 'refs/heads/main', type: 'branch'},
@@ -290,7 +290,6 @@ for (const provider of ['github', 'gitlab']) {
     const opened = [];
     ui.app.showDiff = async node => opened.push(node.path);
     const browserTabs = [];
-    ui.app.openFileTab = () => assert.fail('Comparison files must not mount inline tabs.');
     ui.window = globalThis.window;
     globalThis.window.open = url => browserTabs.push(url);
     await ui.app.openFile({path: 'new.txt', type: 'blob'});
@@ -299,18 +298,6 @@ for (const provider of ['github', 'gitlab']) {
     const parsed = routes.route(browserTabs[0], provider);
     assert.equal(parsed.baseRef, baseSHA);
     assert.equal(parsed.headRef, headSHA);
-  });
-
-  test(`${provider} comparison routes never restore saved Code/PR inline workspaces`, async t => {
-    const ui = picker(t, provider);
-    const calls = [];
-    ui.app.rpc = async type => {
-      calls.push(type);
-      throw new Error('Unexpected workspace load');
-    };
-    await ui.app.loadFileTabs();
-    assert.deepEqual(calls, []);
-    assert.equal(ui.document.querySelector('#codetree-file-workspace'), null);
   });
 }
 

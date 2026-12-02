@@ -154,6 +154,7 @@ function fileNavigation(t, provider, kind) {
   const path = 'src/a b#?.js';
   const sha = 'b'.repeat(40);
   const request = `${root}/${gitlab ? '-/merge_requests' : 'pull'}/42`;
+  const commit = `${root}/${gitlab ? '-/' : ''}commit/${sha}`;
   const hash = createHash(gitlab ? 'sha1' : 'sha256')
     .update(path)
     .digest('hex');
@@ -161,11 +162,11 @@ function fileNavigation(t, provider, kind) {
     kind === 'repository'
       ? `${root}/${gitlab ? '-/' : ''}blob/feature%2Freview/src/a%20b%23%3F.js`
       : kind === 'commit'
-        ? `${root}/${gitlab ? '-/' : ''}commit/${sha}`
+        ? `${commit}#${gitlab ? '' : 'diff-'}${hash}`
         : gitlab
           ? `${request}/diffs?file_path=src%2Fa%20b%23%3F.js#${hash}`
           : `${request}/changes#diff-${hash}`;
-  const page = kind === 'repository' ? root : kind === 'commit' ? target : `${request}/${gitlab ? 'diffs' : 'changes'}`;
+  const page = kind === 'repository' ? root : kind === 'commit' ? commit : `${request}/${gitlab ? 'diffs' : 'changes'}`;
   const location = new URL(page);
   const opened = [];
   const assigned = [];
