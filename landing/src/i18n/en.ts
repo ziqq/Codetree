@@ -76,7 +76,7 @@ export default {
     eyebrow: 'Your data',
     title: 'Direct to your repository host.',
     paragraphs: [
-      "Codetree has no backend, analytics, advertising or telemetry. Requests go directly from your browser to GitHub, GitLab or the HTTPS server you configure. Tokens stay in the extension's trusted storage and are never exposed to web pages.",
+      "The Codetree extension has no backend, analytics, advertising or telemetry. Requests go directly from your browser to GitHub, GitLab or the HTTPS server you configure. Tokens stay in the extension's trusted storage and are never exposed to web pages.",
       'Works with GitHub.com, GitHub Enterprise Server, GitLab.com and self-managed GitLab over HTTPS. Optional browser Sync covers only preferences and bookmarks.',
       'Codetree reads repositories and reviews. It does not submit reviews, post comments, merge or edit files.',
     ],
