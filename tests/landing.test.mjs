@@ -28,6 +28,9 @@ test('landing builds both locales with localized links and fingerprinted shared 
   const files = await buildLanding(outdir);
   for (const page of ['index.html', 'privacy.html', 'ru/index.html', 'ru/privacy.html']) {
     assert.ok(files.includes(page), page);
+    const html = await readFile(join(outdir, page), 'utf8');
+    const analyticsAssets = html.match(/src="\/assets\/metrika-[^"]+\.js"/g);
+    assert.equal(analyticsAssets?.length, 1, page);
   }
   assert.ok(
     files.every(path => !/(?:^|\/)(?:manifest\.json|CNAME|.*\.(?:njk|scss|mjs|ts|md|zip))$/.test(path)),
@@ -59,6 +62,53 @@ test('landing builds both locales with localized links and fingerprinted shared 
   );
   assert.ok(darkAsset, 'dark screenshot is referenced by its fingerprinted path');
   assert.deepEqual(await readFile(join(outdir, darkAsset)), dark);
+});
+
+test('Metrika records the store click only on the public landing origin', async () => {
+  const {code} = await transform(await readFile(resolve(root, 'landing/src/metrika.ts'), 'utf8'), {
+    loader: 'ts',
+    format: 'iife',
+  });
+
+  /** Captures the tag loader and click handlers without sending network requests. */
+  function loadAnalytics(origin) {
+    const tags = [];
+    const listeners = new Map();
+    const window = {};
+    class Link {
+      /** Returns a match only when this fixture represents the store link. */
+      closest(selector) {
+        return selector === 'a[data-metrika-store]' ? this : null;
+      }
+    }
+    runInNewContext(code, {
+      window,
+      location: {origin},
+      Element: Link,
+      document: {
+        createElement: () => ({}),
+        head: {append: tag => tags.push(tag)},
+        addEventListener: (type, handler) => listeners.set(type, handler),
+      },
+    });
+    return {window, tags, listeners, target: new Link()};
+  }
+
+  const preview = loadAnalytics('http://127.0.0.1:8087');
+  assert.equal(preview.tags.length, 0);
+  assert.equal(preview.listeners.size, 0);
+
+  const production = loadAnalytics('https://codetree.ustinoff.dev');
+  assert.deepEqual(production.tags, [{async: true, src: 'https://mc.yandex.ru/metrika/tag.js?id=114824811'}]);
+  production.listeners.get('click')({type: 'click', target: {}});
+  production.listeners.get('click')({type: 'click', target: production.target});
+  production.listeners.get('auxclick')({type: 'auxclick', button: 1, target: production.target});
+  production.listeners.get('auxclick')({type: 'auxclick', button: 2, target: production.target});
+  assert.deepEqual(JSON.parse(JSON.stringify(production.window.ym.a)), [
+    [114824811, 'init', {webvisor: false, clickmap: false, ecommerce: false, trackLinks: false}],
+    [114824811, 'reachGoal', 'chrome_web_store_click'],
+    [114824811, 'reachGoal', 'chrome_web_store_click'],
+  ]);
 });
 
 /**
